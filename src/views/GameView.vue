@@ -117,8 +117,7 @@
                 {{ myPlayer.name }}
               </span>
               <div class="flex items-center gap-1.5">
-                <GameToken type="money" size="sm" class="!w-3 !h-3" />
-                <span class="text-black text-base font-black">{{ myPlayer.money }}</span>
+                <GameToken type="money" size="sm" :amount="myPlayer.money" class="!w-5 !h-5" />
               </div>
             </div>
           </div>
@@ -135,8 +134,7 @@
                 {{ p.name }}
               </span>
               <div class="flex items-center gap-1.5">
-                <GameToken type="money" size="sm" class="!w-3 !h-3" />
-                <span class="text-black text-sm font-black">{{ p.money }}</span>
+                <GameToken type="money" size="sm" :amount="p.money" class="!w-4 !h-4" />
               </div>
             </div>
             <div class="mt-1 flex gap-2">
@@ -162,7 +160,7 @@
         </div>
 
         <!-- Action Area (Grows as needed) & Personal Log Area (Fills remainder, scrollable) -->
-        <div v-if="!myPlayer?.isSpectator && (myPlayer?.interaction || phaseActionRequired || myPlayer?.turnLogs?.length > 0)" 
+        <div v-if="!myPlayer?.isSpectator && (myPlayer?.interaction || phaseActionRequired)" 
              class="flex-1 min-h-0 flex flex-col mt-4 pt-4 border-t border-slate-800/10 overflow-hidden">
           
           <!-- Interaction Instructions Overlay -->
@@ -178,7 +176,7 @@
               <template v-for="(part, pIdx) in parsedCurrentInstruction" :key="pIdx">
                 <span v-if="part.type === 'text'" v-html="part.content"></span>
                 <span v-else class="inline-block align-middle translate-y-[-1px] mx-0.5">
-                  <GameToken :type="part.content" size="sm" class="!w-4 !h-4 !border-none shadow-none" :class="{ 'text-[#FFE187]': part.content === 'balloon' }" />
+                  <GameToken :type="part.content" :amount="part.amount" size="sm" class="!w-4 !h-4 !border-none shadow-none" :class="{ 'text-[#FFE187]': part.content === 'balloon' }" />
                 </span>
               </template>
             </p>
@@ -213,12 +211,12 @@
                 <button v-if="myPlayer.interaction.canPass"
                         @click="resolveInteraction('pass')"
                         class="w-full py-2 bg-amber-500 hover:bg-amber-600 text-white text-[10px] font-black uppercase rounded-lg shadow-sm transition-all active:scale-95">
-                  Pass / Finish Early
+                  Confirm
                 </button>
-                <button v-if="myPlayer.interaction.snapshot"
+                <button v-if="myPlayer.interaction.snapshot || myPlayer.preCardSnapshot"
                         @click="resolveInteraction('cancel')"
                         class="w-full py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 text-[10px] font-black uppercase rounded-lg shadow-sm transition-all active:scale-95">
-                  Cancel Action
+                  Undo Action
                 </button>
               </template>
 
@@ -252,7 +250,7 @@
                 <template v-for="(part, pIdx) in parseTokenLog(log)" :key="pIdx">
                   <span v-if="part.type === 'text'" v-html="part.content"></span>
                   <span v-else class="inline-block align-middle translate-y-[-1px]">
-                      <GameToken :type="part.content" size="sm" class="!w-4 !h-4 !border-none shadow-none" :class="{ 'text-[#FFE187]': part.content === 'balloon' }" />
+                      <GameToken :type="part.content" :amount="part.amount" size="sm" class="!w-4 !h-4 !border-none shadow-none" :class="{ 'text-[#FFE187]': part.content === 'balloon' }" />
                   </span>
                 </template>
               </p>
@@ -344,7 +342,7 @@
             <section class="flex-1 relative flex items-center justify-center shadow-inner parchment-bg min-h-0 overflow-hidden"
             style="background-image: url('/images/map.png'); background-size: cover; background-position: top;">
       
-              <div class="relative w-[900px] h-[262.5px] scale-90 lg:scale-100 origin-center z-10" :key="viewedPlayerData?.id">
+              <div class="relative w-[900px] h-[262.5px] scale-[0.9] origin-center z-10" :key="viewedPlayerData?.id">
                 
               <!-- Next Turn Cards on Mat-->
               <template v-for="(slotPos, idx) in [{x: -17.5, y: 50}, {x: 957.5, y: 50}]" :key="idx">
@@ -493,7 +491,7 @@
             <template v-for="(part, pIdx) in parseTokenLog(log)" :key="pIdx">
               <span v-if="part.type === 'text'" v-html="part.content"></span>
               <span v-else class="inline-block align-middle translate-y-[-1px] mx-0.5">
-                <GameToken :type="part.content" size="sm" class="!w-4 !h-4 !border-none shadow-none" :class="{ 'text-[#FFE187]': part.content === 'balloon' }" />
+                <GameToken :type="part.content" :amount="part.amount" size="sm" class="!w-4 !h-4 !border-none shadow-none" :class="{ 'text-[#FFE187]': part.content === 'balloon' }" />
               </span>
             </template>
           </p>
@@ -512,6 +510,11 @@
                   @click="handleReturnToHome" 
                   class="w-full mt-2 py-2 bg-rose-700 text-white font-black uppercase tracking-widest rounded-lg shadow-lg hover:bg-rose-600 transition-all active:scale-95 text-xs">
             Exit
+          </button>
+          <button v-if="lobbyData?.status === 'finished' && myPlayer && !myPlayer.isSpectator" 
+                  @click="toggleRematch" 
+                  class="w-full mt-2 py-2 bg-emerald-700 text-white font-black uppercase tracking-widest rounded-lg shadow-lg hover:bg-emerald-600 transition-all active:scale-95 text-xs">
+            {{ rematchButtonLabel }}
           </button>
         </div>
       </aside>
@@ -571,7 +574,7 @@
                   <template v-for="(part, pIdx) in parseTokenLog(line)" :key="pIdx">
                     <span v-if="part.type === 'text'" v-html="part.content" class="inline"></span>
                     <span v-else class="inline-block align-middle mx-1">
-                      <GameToken :type="part.content" size="md" class="!w-7 !h-7 !border-none shadow-none" />
+                      <GameToken :type="part.content" :amount="part.amount" size="md" class="!w-7 !h-7 !border-none shadow-none" />
                     </span>
                   </template>
                 </div>
@@ -656,8 +659,10 @@ import { db } from '@/firebase';
 import { doc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { useCardPlay } from '@/composables/useCardPlay'; // New import
 import cardsData from '@/cards.json';
+import { toggleRematchVote, tryStartRematch, clearRematchVote } from '@/logic/rematch';
 import GameToken from '@/components/GameToken.vue';
 import GameCard from '@/components/GameCard.vue';
+import { cardFullArtUrl } from '@/utils/cardImages';
 
 
 const props = defineProps(['id']); 
@@ -735,6 +740,10 @@ const zoomedCard = ref(null);
 
 const handleInspectCard = (card) => {
   if (!card) return;
+  // Pre-warm the browser cache with the full-resolution art so the zoom modal
+  // is crisp immediately (the modal's card fades it in over the thumbnail).
+  const prewarm = new Image();
+  prewarm.src = cardFullArtUrl(card.name);
   zoomedCard.value = card;
 };
 
@@ -1075,7 +1084,7 @@ watch(() => myPlayer.value?.turnLogs, () => {
  */
 const parseTokenLog = (text) => {
   if (!text) return [];
-  const regex = /\((fish|hotel|boat|factory|chit|balloon|port|hatchery|direct flight|hq)\)/gi;
+  const regex = /\$([0-9]+)|\((fish|hotel|boat|factory|chit|balloon|port|hatchery|direct flight|hq)\)/gi;
   let parts = [];
   let lastIndex = 0;
   let match;
@@ -1085,8 +1094,13 @@ const parseTokenLog = (text) => {
     if (match.index > lastIndex) {
       parts.push({ type: 'text', content: text.substring(lastIndex, match.index) });
     }
-    // Add the token
-    parts.push({ type: 'token', content: match[1] });
+    // Money: "$N" renders as a coin with N inside
+    if (match[0].startsWith('$')) {
+      parts.push({ type: 'token', content: 'money', amount: match[1] });
+    } else {
+      // Add the token
+      parts.push({ type: 'token', content: match[2] });
+    }
     lastIndex = regex.lastIndex;
   }
 
@@ -1215,7 +1229,11 @@ const handleReturnToHome = async () => {
         await updateDoc(lobbyRef, { hostId: nextHost.id });
       }
     }
-    await deleteDoc(playerRef);
+    // Remove our rematch vote (if any) so we no longer count toward the votes/p.
+    await Promise.all([
+      clearRematchVote(db, props.id, myUuid.value),
+      deleteDoc(playerRef)
+    ]);
   }
   safePush('/');
 };
@@ -1238,7 +1256,11 @@ const confirmResignation = async () => {
         await updateDoc(lobbyRef, { hostId: nextHost.id });
       }
     }
-    await deleteDoc(playerRef);
+    // Remove our rematch vote (if any) so we no longer count toward the votes/p.
+    await Promise.all([
+      clearRematchVote(db, props.id, myUuid.value),
+      deleteDoc(playerRef)
+    ]);
   }
 
   // Redirecting home stops listeners via useLobby's onUnmounted hook
@@ -1595,6 +1617,56 @@ const handleStartGame = async () => {
   ]);
   console.log('[GameView] handleStartGame: Done.');
 };
+
+// 6. Rematch
+const rematchPlayers = computed(() => players.value.filter(p => !p.isSpectator));
+const rematchTotal = computed(() => rematchPlayers.value.length);
+const rematchCount = computed(() => {
+  const votes = lobbyData.value?.rematchVotes || [];
+  const ids = new Set(rematchPlayers.value.map(p => p.id));
+  return votes.filter(id => ids.has(id)).length;
+});
+const myWantsRematch = computed(() => (lobbyData.value?.rematchVotes || []).includes(myUuid.value));
+const rematchButtonLabel = computed(() =>
+  `${myWantsRematch.value ? 'Rematch!' : 'Rematch?'} (${rematchCount.value}/${rematchTotal.value})`
+);
+
+const toggleRematch = async () => {
+  if (lobbyData.value?.status !== 'finished' || !myUuid.value) return;
+  if (myPlayer.value?.isSpectator) return;
+  try {
+    await toggleRematchVote(db, props.id, myUuid.value, !myWantsRematch.value);
+  } catch (e) {
+    console.error('Failed to toggle rematch vote:', e);
+  }
+};
+
+const rematchStarting = ref(false);
+
+// Auto-start the rematch once every remaining player has voted yes.
+watch(
+  [() => lobbyData.value?.status, () => lobbyData.value?.rematchVotes, players],
+  async ([status, votes, playerList]) => {
+    if (status !== 'finished') {
+      rematchStarting.value = false;
+      return;
+    }
+    if (rematchStarting.value) return;
+    const realPlayers = (playerList || []).filter(p => !p.isSpectator);
+    if (realPlayers.length < 2) return;
+    const voteSet = new Set(votes || []);
+    if (!realPlayers.every(p => voteSet.has(p.id))) return;
+
+    rematchStarting.value = true;
+    try {
+      await tryStartRematch(db, props.id, cardsData);
+    } catch (e) {
+      console.error('Failed to start rematch:', e);
+    } finally {
+      rematchStarting.value = false;
+    }
+  }
+);
 </script>
 
 <style>

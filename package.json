@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "images:thumbs": "node scripts/generate-card-thumbs.mjs",
+    "build": "npm run images:thumbs && vite build",
     "preview": "vite preview"
   },
   "dependencies": {

@@ -7,7 +7,8 @@ import {
   initiateRunAreas, 
   finalizeTurnLog, 
   resolvePlayerInteraction,
-  processTurnEnd
+  processTurnEnd,
+  createPreCardSnapshot
 } from '../logic/turnOrchestration';
 
 const typeColors = {
@@ -288,6 +289,19 @@ export function useCardPlay(lobbyIdRef, myPlayerRef, playersRef, lobbyDataRef, m
       const card1 = lobbyDataRef.value.playedCards.find(c => c.instanceId === player.selectedPlayedCardId);
       const card2 = lobbyDataRef.value.playedCards.find(c => c.instanceId === player.secondPlayedCardId);
       
+      if (card1) {
+        // Capture the state as it was before this card action, for Undo/Cancel
+        const mtrCard = player.nextTurnCards?.find(c => c.name === 'Make the Rounds') || null;
+        player.preCardSnapshot = createPreCardSnapshot(
+          player,
+          card1,
+          card2,
+          nameCounts[card1.name] === 1,
+          card2 ? nameCounts[card2.name] === 1 : false,
+          (card1 && card2) ? mtrCard : null
+        );
+      }
+
       if (card1 && card2) {
         const mtrCard = player.nextTurnCards?.find(c => c.name === 'Make the Rounds');
         // Make the Rounds: Prompt for order
@@ -328,7 +342,8 @@ export function useCardPlay(lobbyIdRef, myPlayerRef, playersRef, lobbyDataRef, m
           setAside: player.setAside || [],
           bonusCounter: player.bonusCounter || {},
           needsDraw: player.needsDraw || 0,
-          nextTurnCards: player.nextTurnCards || []
+          nextTurnCards: player.nextTurnCards || [],
+          preCardSnapshot: player.preCardSnapshot || null
         });
       }
       return Promise.resolve();

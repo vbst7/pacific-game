@@ -29,13 +29,16 @@ export function useLobby() {
     return { id: newId, playerId: result.playerId, nickname: result.nickname, color: result.color };
   };
 
-  // Modified: Added uuid parameter with a default generator
-  const joinLobby = async (id, nickname, color, uuid = crypto.randomUUID()) => {
+  const joinLobby = async (id, nickname, color, uuid = null) => {
+    // Use stored ID if available to persist identity across refreshes
+    const storageKey = `pacific_player_id`;
     if (!uuid) {
-    uuid = crypto.randomUUID();
+      uuid = localStorage.getItem(storageKey) || crypto.randomUUID();
     }
+    localStorage.setItem(storageKey, uuid);
 
     if (!nickname || nickname.trim() === "") {
+      nickname = localStorage.getItem('pacific_nickname') || "";
       const natureNames = [
         "Albatross", "Dolphin Spy", "Giant Squid", "Jellyfish",
         "Killer Whale", "Seagull", "Sea Lion", "Octopus",
@@ -50,6 +53,8 @@ export function useLobby() {
     lobbyId.value = id;
     myPlayerId.value = uuid; // Store the UUID for the current player
     myNickname.value = nickname; // Store the nickname for the current player
+
+    localStorage.setItem('pacific_nickname', nickname);
 
     const playerRef = doc(db, `lobbies/${id}/players`, uuid); // Use UUID as document ID
     

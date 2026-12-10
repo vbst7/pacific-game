@@ -358,6 +358,7 @@ export const processTurnEnd = async (lobbyId, currentTurn, players) => {
     p.mat = nextMat;
     p.skipAreaRun = null;
     p.skipFishMovement = null;
+    p.preCardSnapshot = null;
 
     return updateDoc(pRef, {
       confirmedPlay: false,
@@ -375,7 +376,8 @@ export const processTurnEnd = async (lobbyId, currentTurn, players) => {
       runAreas: [],
       mat: nextMat,
       skipAreaRun: null,
-      skipFishMovement: null
+      skipFishMovement: null,
+      preCardSnapshot: null
     });
   });
 
@@ -422,6 +424,136 @@ const nextFactoryOrEnd = (player, interaction, forceEnd = false) => {
   }
 };
 
+/**
+ * Captures the full player state as it was before a card was executed, so a
+ * cancel/undo can restore it and replay the card from scratch.
+ */
+export const createPreCardSnapshot = (player, card1, card2 = null, isUnique1 = true, isUnique2 = false, mtrCard = null) => ({
+  mat: JSON.parse(JSON.stringify(player.mat || {})),
+  money: player.money || 0,
+  bonusCounter: JSON.parse(JSON.stringify(player.bonusCounter || {})),
+  setAside: JSON.parse(JSON.stringify(player.setAside || [])),
+  needsDraw: player.needsDraw || 0,
+  nextTurnCards: JSON.parse(JSON.stringify(player.nextTurnCards || [])),
+  skipAreaRun: player.skipAreaRun || null,
+  skipFishMovement: player.skipFishMovement || null,
+  card1: card1 || null,
+  card2: card2 || null,
+  isUnique1,
+  isUnique2,
+  mtrCard: mtrCard || null
+});
+
+/**
+ * Undo/Cancel: restores the player to the state they were in before the played
+ * card was executed (mat, money, bonus counters, set-aside, needsDraw,
+ * nextTurnCards, skip flags), then replays the card so mandatory effects
+ * (e.g. "Lose X chits") prompt again.
+ */
+const handleCancelAction = async (lobbyId, player, interaction) => {
+  const snap = interaction?.preCardSnapshot || player.preCardSnapshot;
+
+  // Legacy in-flight games: only the old per-interaction snapshot exists.
+  if (!snap && interaction?.snapshot) {
+    player.mat = JSON.parse(JSON.stringify(interaction.snapshot.mat));
+    player.money = interaction.snapshot.money;
+    player.turnLogs = [];
+    const legacyCard = interaction.card;
+    if (legacyCard) {
+      player.turnLogs = executeCard(legacyCard, { isUnique: true }, player);
+      if (player.interaction) player.interaction.snapshot = interaction.snapshot;
+      else if (legacyCard.types?.length) initiateRunAreas(player, legacyCard);
+    } else {
+      player.interaction = null;
+    }
+    return await persistCancelState(lobbyId, player);
+  }
+
+  if (snap) {
+    // Restore full pre-card state (deep copies so replay mutations don't corrupt the snapshot)
+    player.preCardSnapshot = snap;
+    player.mat = JSON.parse(JSON.stringify(snap.mat || {}));
+    player.money = snap.money || 0;
+    player.bonusCounter = JSON.parse(JSON.stringify(snap.bonusCounter || {}));
+    player.setAside = JSON.parse(JSON.stringify(snap.setAside || []));
+    player.needsDraw = snap.needsDraw || 0;
+    player.nextTurnCards = JSON.parse(JSON.stringify(snap.nextTurnCards || []));
+    player.skipAreaRun = snap.skipAreaRun || null;
+    player.skipFishMovement = snap.skipFishMovement || null;
+    player.turnLogs = [];
+
+    if (snap.card2) {
+      // Make the Rounds: replay from the "choose order" prompt
+      player.interaction = {
+        type: 'mtr-choose-first',
+        card1: snap.card1,
+        card2: snap.card2,
+        isUnique1: snap.isUnique1,
+        isUnique2: snap.isUnique2,
+        mtrCard: snap.mtrCard || null,
+        preCardSnapshot: snap,
+        instruction: 'Make the Rounds: Choose which card to resolve first.'
+      };
+    } else if (snap.card1) {
+      // Replay the card from scratch
+      player.turnLogs = executeCard(snap.card1, { isUnique: snap.isUnique1 }, player);
+      if (player.interaction) {
+        player.interaction.preCardSnapshot = snap;
+      } else if (snap.card1.types?.length) {
+        initiateRunAreas(player, snap.card1);
+        if (player.interaction) player.interaction.preCardSnapshot = snap;
+      }
+    } else {
+      player.interaction = null;
+    }
+  } else {
+    // No snapshot available (non-card interaction): just clear the prompt
+    player.interaction = null;
+  }
+
+  return await persistCancelState(lobbyId, player);
+};
+
+const persistCancelState = async (lobbyId, player) => {
+  const playerRef = doc(db, `lobbies/${lobbyId}/players`, player.id);
+  if (!player.setAside) player.setAside = [];
+  if (!player.nextTurnCards) player.nextTurnCards = [];
+  if (!player.turnLogs) player.turnLogs = [];
+  if (!player.bonusCounter) player.bonusCounter = {};
+
+  if (player.interaction) {
+    await updateDoc(playerRef, {
+      mat: player.mat,
+      money: player.money,
+      setAside: player.setAside,
+      bonusCounter: player.bonusCounter,
+      interaction: player.interaction,
+      turnLogs: player.turnLogs,
+      needsDraw: player.needsDraw || 0,
+      nextTurnCards: player.nextTurnCards,
+      skipAreaRun: player.skipAreaRun || null,
+      skipFishMovement: player.skipFishMovement || null,
+      preCardSnapshot: player.preCardSnapshot || null
+    }, { merge: true });
+  } else {
+    await finalizeTurnLog(lobbyId, player);
+    await updateDoc(playerRef, {
+      mat: player.mat,
+      money: player.money,
+      setAside: player.setAside,
+      bonusCounter: player.bonusCounter,
+      interaction: null,
+      turnLogs: [],
+      needsDraw: player.needsDraw || 0,
+      nextTurnCards: player.nextTurnCards,
+      skipAreaRun: player.skipAreaRun || null,
+      skipFishMovement: player.skipFishMovement || null,
+      preCardSnapshot: null
+    }, { merge: true });
+  }
+};
+
+
 export const resolvePlayerInteraction = async (lobbyId, player, choice) => {
   if (!player.turnLogs) player.turnLogs = [];
   const interaction = player.interaction;
@@ -442,12 +574,8 @@ export const resolvePlayerInteraction = async (lobbyId, player, choice) => {
       player.interaction = null;
     }
   } else if (choice === 'cancel') {
-    if (interaction.snapshot) {
-      player.mat = interaction.snapshot.mat;
-      player.money = interaction.snapshot.money;
-    }
-    player.interaction = null;
-  } 
+    return await handleCancelAction(lobbyId, player, interaction);
+  }
 
   // Setup
   else if (interaction.type === 'setup-hotel') {
@@ -954,7 +1082,8 @@ export const resolvePlayerInteraction = async (lobbyId, player, choice) => {
       skipFishMovement: player.skipFishMovement || null,
         bonusCounter: player.bonusCounter || {},
         needsDraw: player.needsDraw || 0,
-      skipAreaRun: player.skipAreaRun || null
+      skipAreaRun: player.skipAreaRun || null,
+      preCardSnapshot: null
     }, { merge: true }); // Use merge to avoid overwriting other fields
   } else {
     await updateDoc(playerRef, { 
@@ -968,7 +1097,8 @@ export const resolvePlayerInteraction = async (lobbyId, player, choice) => {
       turnLogs: player.turnLogs,
       needsDraw: player.needsDraw || 0,
       nextTurnCards: player.nextTurnCards || [],
-      skipAreaRun: player.skipAreaRun || null
+      skipAreaRun: player.skipAreaRun || null,
+      preCardSnapshot: player.preCardSnapshot || null
     }, { merge: true }); // Use merge to avoid overwriting other fields
   }
 }

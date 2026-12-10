@@ -1,18 +1,17 @@
 <template>
   <div 
-    class="relative rounded-full flex items-center justify-center shadow-md border-2 border-white/20 transition-transform hover:scale-110"
-    :class="containerSize"
-    :style="{ backgroundColor: tokenStyles[type]?.bg || '#cbd5e1' }"
+    class="relative rounded-full flex items-center justify-center shadow-md border-2 transition-transform hover:scale-110"
+    :class="[containerSize, type === 'money' ? '!border-none' : 'border-white/20']"
+    :style="{ backgroundColor: type === 'money' ? 'transparent' : (tokenStyles[type]?.bg || '#cbd5e1') }"
   >
     <svg 
       viewBox="0 0 100 100" 
-      class="w-3/4 h-3/4"
       fill="none" 
       stroke="currentColor" 
       stroke-width="4"
       stroke-linecap="round" 
       stroke-linejoin="round"
-      :class="tokenStyles[type]?.textClass || 'text-slate-900'"
+      :class="[type === 'money' ? '!w-full !h-full' : 'w-3/4 h-3/4', tokenStyles[type]?.textClass || 'text-slate-900']"
     >
       <!-- FISH (Nature) -->
       <g v-if="type === 'fish'">
@@ -39,9 +38,20 @@
         <line x1="15" y1="80" x2="85" y2="80" />
       </g>
 
-      <!-- MONEY (Yellow with Black $) -->
-      <g v-if="type === 'money'" stroke-width="8">
-        <text x="50" y="72" text-anchor="middle" font-family="Arial, sans-serif" font-weight="900" font-size="60" fill="black" stroke="none">$</text>
+      <!-- MONEY (Gold coin with amount inside — Temporum style) -->
+      <g v-if="type === 'money'">
+        <circle cx="50" cy="50" r="48" fill="#FFD700" stroke="#DAA520" stroke-width="3" />
+        <text
+          x="50"
+          y="50"
+          text-anchor="middle"
+          dominant-baseline="central"
+          font-family="Arial, sans-serif"
+          font-weight="900"
+          :font-size="coinFontSize"
+          fill="#1a1a1a"
+          stroke="none"
+        >{{ amount ?? '$' }}</text>
       </g>
 
     <!-- CHIT TOKEN (Multicolor Wheel) -->
@@ -168,8 +178,16 @@ const props = defineProps({
   size: {
     type: String,
     default: 'md' // 'sm', 'md', 'lg'
+  },
+  // Amount displayed inside coin-type tokens ('money')
+  amount: {
+    type: [String, Number],
+    default: null
   }
 });
+
+// Coin number sizing: shrink when the amount has more than one character
+const coinFontSize = computed(() => (String(props.amount ?? '$').length > 1 ? 50 : 66));
 
 const containerSize = computed(() => {
   return {

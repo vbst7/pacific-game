@@ -13,7 +13,7 @@
       </header>
       <!-- Body -->
       <div :class="bodyClass" class="bg-[#d2b48c] text-slate-900 flex flex-col justify-center overflow-hidden">
-        <div :class="textClass" class="font-medium leading-tight italic whitespace-pre-wrap">
+        <div :class="textClass" class="font-medium leading-tight italic whitespace-pre-wrap text-center" style="text-wrap: balance;">
           <CardTextContent :parts="parsedText" :tokenSize="tokenSize" :tokenClass="tokenClass" />
         </div>
       </div>
@@ -35,14 +35,31 @@
          ILLUSTRATED LAYOUT  (large image, title inside, text below)
     ─────────────────────────────────────────────────────────────────── -->
     <template v-else-if="layout === 'illustrated'">
-      <!-- Image area with overlaid title -->
-      <div class="relative shrink-0" style="height: 85cqw">
-        <!-- Image -->
+      <!-- Image area with overlaid title (75cqw: leaves the body enough
+           room for the longest card text at the fixed 7cqw font — verified
+           across every card in cards.json) -->
+      <div class="relative shrink-0" style="height: 75cqw">
+        <!-- Thumbnail: tiny (~15-30 KB), paints instantly for hand/board cards -->
         <img
-          :src="imageUrl"
+          :src="thumbUrl"
           :alt="card.name"
           class="absolute inset-0 w-full h-full object-cover"
           draggable="false"
+          loading="lazy"
+          decoding="async"
+        />
+        <!-- Full-resolution art: only fetched for large displays (inspect / zoom);
+             fades in over the thumbnail so there is never a blank flash -->
+        <img
+          v-if="isLargeSize"
+          :src="fullArtUrl"
+          alt=""
+          aria-hidden="true"
+          class="absolute inset-0 w-full h-full object-cover transition-opacity duration-300"
+          :class="fullArtLoaded ? 'opacity-100' : 'opacity-0'"
+          draggable="false"
+          decoding="async"
+          @load="fullArtLoaded = true"
         />
 
         <!-- Gradient scrim so the title reads clearly -->
@@ -78,7 +95,7 @@
         class="flex-1 bg-[#d2b48c] text-slate-900 flex flex-col justify-center overflow-hidden"
         :class="illustratedBodyClass"
       >
-        <div :class="illustratedTextClass" :style="illustratedTextStyle" class="font-medium leading-tight italic whitespace-pre-wrap">
+        <div :class="illustratedTextClass" :style="illustratedTextStyle" class="font-medium leading-tight italic whitespace-pre-wrap text-center" style="text-wrap: balance;">
           <CardTextContent :parts="parsedText" :tokenSize="tokenSize" :tokenClass="illustratedTokenClass" />
         </div>
       </div>
@@ -100,8 +117,9 @@
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
 import GameToken from './GameToken.vue';
+import { cardFullArtUrl, cardThumbUrl } from '@/utils/cardImages';
 
 // ── Props ────────────────────────────────────────────────────────────────────
 const props = defineProps({
@@ -129,7 +147,7 @@ const getCardColor = (types, index) => {
 const parsedText = computed(() => {
   const text = props.card.text;
   if (!text) return [];
-  const regex = /\((fish|hotel|boat|factory|chit|balloon|port|hatchery|direct flight|hq)\)/gi;
+  const regex = /\$([0-9]+)|\((fish|hotel|boat|factory|chit|balloon|port|hatchery|direct flight|hq)\)/gi;
   const parts = [];
   let lastIndex = 0;
   let match;
@@ -152,16 +170,33 @@ const parsedText = computed(() => {
   };
 
   while ((match = regex.exec(text)) !== null) {
+    // Money: "$N" renders as a coin with N inside
+    if (match[0].startsWith('$')) {
+      const preceding = text.substring(lastIndex, match.index);
+      // A "+" directly before the coin (e.g. "+$2") is split out and rendered
+      // non-italic so the gain amount stands apart from the flavour text
+      const plusMatch = preceding.match(/\+\s*$/);
+      if (plusMatch) {
+        const before = preceding.substring(0, plusMatch.index);
+        if (before) addTextWithAreas(before);
+        parts.push({ type: 'plain', content: '+' });
+      } else if (preceding) {
+        addTextWithAreas(preceding);
+      }
+      parts.push({ type: 'token', content: 'money', amount: match[1] });
+      lastIndex = regex.lastIndex;
+      continue;
+    }
     const precedingText = text.substring(lastIndex, match.index);
     const numberMatch   = precedingText.match(/(\d+)\s*$/);
     if (numberMatch) {
       const textBeforeNumber = precedingText.substring(0, numberMatch.index);
       if (textBeforeNumber.length > 0) addTextWithAreas(textBeforeNumber);
       const count = parseInt(numberMatch[1], 10);
-      for (let i = 0; i < count; i++) parts.push({ type: 'token', content: match[1] });
+      for (let i = 0; i < count; i++) parts.push({ type: 'token', content: match[2] });
     } else {
       if (precedingText.length > 0) addTextWithAreas(precedingText);
-      parts.push({ type: 'token', content: match[1] });
+      parts.push({ type: 'token', content: match[2] });
     }
     lastIndex = regex.lastIndex;
   }
@@ -186,28 +221,33 @@ const footerClass    = computed(() => 'h-[15cqw] shrink-0');
 const textClass      = computed(() => 'text-[9.375cqw] font-bold leading-tight italic whitespace-pre-wrap');
 const typeClass      = computed(() => 'text-[7.5cqw] font-bold text-slate-800 uppercase tracking-widest truncate');
 const tokenClass     = computed(() => '!w-[11cqw] !h-[11cqw]');
-const containerClass = computed(() => 'rounded-[0.5cqw]');
+const containerClass = computed(() => '');
 const tokenSize      = computed(() => 'md');
 
 // ── Illustrated layout classes ───────────────────────────────────────────────
 const illustratedBodyClass  = computed(() => 'p-[6cqw]');
-const illustratedTextFontSize = computed(() => {
-  const baseCqw   = 8;
-  // Treat tokens as 2 characters visually, and count literal characters for text/areas
-  const len = parsedText.value.reduce((acc, part) => {
-    if (part.type === 'token') return acc + 2;
-    return acc + (part.content?.length || 0);
-  }, 0);
-  const threshold = 60; // Start shrinking after 60 characters
-  if (len <= threshold) return baseCqw;
-  return Math.max(baseCqw * (threshold / len), baseCqw * 0.6); // Don't shrink below 60% of base size
-});
-const illustratedTextStyle  = computed(() => ({ fontSize: `${illustratedTextFontSize.value}cqw` }));
-const illustratedTextClass  = computed(() => 'font-bold leading-tight italic whitespace-pre-wrap');
-const illustratedTokenClass = computed(() => '!w-[9.5cqw] !h-[9.5cqw]');
+// FIXED description font (Temporum-style). Never scaled per-card: the image
+// band (75cqw) was sized so that every card's text in cards.json fits at
+// 7cqw — verified empirically across all 80 cards (worst case needs ~36cqw
+// of body space; the body provides ~41cqw). A fixed size means hand, board
+// and inspect renders are formatted identically by construction.
+const illustratedTextStyle   = computed(() => ({ fontSize: '7cqw' }));
+const illustratedTextClass   = computed(() => 'font-bold leading-tight italic whitespace-pre-wrap');
+const illustratedTokenClass  = computed(() => '!w-[9.5cqw] !h-[9.5cqw]');
 
-const imageUrl = computed(() =>
-  `/images/cards/${props.card.name.replace(/ /g, '_')}.webp`
+const fullArtUrl = computed(() => cardFullArtUrl(props.card.name));
+
+// ── Artwork resolution strategy ──────────────────────────────────────────────
+// Small cards (hand / board, size sm|md) only load the generated thumbnail.
+// Large cards (inspect panel lg, zoom modal xl) additionally fetch the full
+// art and fade it in on top of the already-visible thumbnail.
+const isLargeSize   = computed(() => props.size === 'lg' || props.size === 'xl');
+const thumbUrl      = computed(() => cardThumbUrl(props.card.name));
+const fullArtLoaded = ref(false);
+
+watch(
+  [() => props.card?.name, () => props.size],
+  () => { fullArtLoaded.value = false; }
 );
 
 const illustratedTitleParts = computed(() => {
@@ -258,6 +298,9 @@ export const CardTextContent = defineComponent({
           )
         );
       }
+      if (part.type === 'plain') {
+        return h('span', { key: pIdx, class: 'not-italic font-bold' }, part.content);
+      }
       if (part.type === 'area') {
         return h('span', { key: pIdx, class: 'font-black not-italic' }, part.content);
       }
@@ -265,7 +308,7 @@ export const CardTextContent = defineComponent({
       return h(
         'span',
         { key: pIdx, class: 'inline-block align-middle translate-y-[-0.15cqw] mx-[0.25cqw]' },
-        [h(GameToken, { type: part.content, size: this.tokenSize, class: `!border-none shadow-none inline-flex ${this.tokenClass} ${isBalloon ? 'text-[#FFE187]' : ''}` })]
+        [h(GameToken, { type: part.content, amount: part.amount, size: this.tokenSize, class: `!border-none shadow-none inline-flex ${this.tokenClass} ${isBalloon ? 'text-[#FFE187]' : ''}` })]
       );
     });
   },
@@ -275,5 +318,14 @@ export const CardTextContent = defineComponent({
 <style scoped>
 .card-container {
   container-type: inline-size;
+  /* Corner rounding is a fixed PROPORTION of the card so every render size —
+     board, hand, inspect zoom — stays equally rounded. Plain cqw can't be
+     used here: container units on the container element itself resolve
+     against the nearest ANCESTOR container (none exists → viewport), which
+     made the radius a fixed pixel size that didn't grow with the card.
+     The dual-axis percentage form keeps corners circular at the 5:7 ratio
+     (vertical % = horizontal % × width/height). Tune the first value to
+     adjust how rounded every copy looks. */
+  border-radius: 6% / 4.286%;
 }
 </style>

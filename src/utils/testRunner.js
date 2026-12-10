@@ -2,7 +2,7 @@ import { db } from '../firebase';
 import { doc, setDoc, updateDoc, onSnapshot, getDoc, arrayUnion, arrayRemove } from 'firebase/firestore';
 import cardsData from '../cards.json';
 import { executeCard } from '../logic/cardExecution';
-import { initiateRunAreas, finalizeTurnLog, resolvePlayerInteraction, processTurnEnd } from '../logic/turnOrchestration';
+import { initiateRunAreas, finalizeTurnLog, resolvePlayerInteraction, processTurnEnd, createPreCardSnapshot } from '../logic/turnOrchestration';
 
 const areas = ['Japan', 'California', 'CoralSea', 'Polynesia', 'Peru'];
 
@@ -1099,12 +1099,14 @@ export async function runTest(test, onStatus) {
             await updateDoc(doc(db, `lobbies/${lobbyId}/players`, nick), update);
 
             if (card1 && card2) {
+              player.preCardSnapshot = createPreCardSnapshot(player, card1, card2, true, true);
               player.interaction = {
                 type: 'mtr-choose-first',
                 card1, card2,
                 instruction: `Make the Rounds: Choose which card to resolve first.`
               };
             } else if (card1) {
+              player.preCardSnapshot = createPreCardSnapshot(player, card1, null, true);
               player.turnLogs = executeCard(card1, { isUnique: true }, player);
               if (!player.interaction) initiateRunAreas(player, card1);
             }
@@ -1118,7 +1120,8 @@ export async function runTest(test, onStatus) {
               turnLogs: player.turnLogs || [],
               setAside: player.setAside || [],
               nextTurnCards: player.nextTurnCards || [],
-              bonusCounter: player.bonusCounter || {}
+              bonusCounter: player.bonusCounter || {},
+              preCardSnapshot: player.interaction ? (player.preCardSnapshot || null) : null
             };
 
             await updateDoc(doc(db, `lobbies/${lobbyId}/players`, nick), finalPlayerState);

@@ -12,6 +12,9 @@ service cloud.firestore {
       // Note: Strict "Host Only" enforcement requires Firebase Auth (request.auth)
       allow update: if true;
 
+      // Allow the last player leaving to delete the lobby (handleReturnToHome)
+      allow delete: if true;
+
       match /players/{playerId} {
         // Anyone can join a lobby, update their turn state, or resign (delete themselves)
         allow read, create, update, delete: if true;
